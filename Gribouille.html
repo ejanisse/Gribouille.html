@@ -1,0 +1,111 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Gribouille</title>
+<meta name="claude:search" content="Jeu mobile où l'on dessine des boucles avec le doigt pour capturer des monstres gribouillés sur une page de cahier. Vagues, bombes, boss et score. Jeu d'adresse style lasso ou dessin.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gochi+Hand&display=swap">
+<style>
+/* page de cahier : canvas plein cadre, fiches et boutons façon papier découpé */
+:root{--ink:#1d2b53;--paper:#fdfcf5;--blue:#2457ff;--red:#e8384f;--hi:#ffe45c;color-scheme:light}
+*{box-sizing:border-box;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden}
+body{background:var(--ink);color:var(--ink);font:400 19px "Gochi Hand","Comic Sans MS",cursive;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+#app{position:relative;height:100%;max-width:450px;margin:auto;overflow:hidden;border-radius:14px}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#ui{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;overflow-y:auto;padding:20px}
+#ui:empty{display:none}
+.box{margin-block:auto;display:flex;flex-direction:column;align-items:center;gap:18px;width:100%}
+h1{font:inherit;font-size:clamp(60px,19vw,86px);line-height:1;margin:0;transform:rotate(-4deg);background:linear-gradient(transparent 55%,var(--hi) 55% 88%,transparent 88%);padding:0 10px}
+.card{background:var(--paper);border:3px solid var(--ink);border-radius:240px 18px 220px 18px/18px 220px 18px 240px;padding:14px 22px;text-align:center;box-shadow:5px 6px 0 #1d2b5333;max-width:320px}
+button{font:inherit;font-size:30px;color:var(--ink);background:var(--c,var(--hi));border:3px solid var(--ink);border-radius:220px 20px 200px 20px/20px 200px 20px 220px;padding:10px 34px;box-shadow:5px 6px 0 var(--ink);cursor:pointer;flex:none}
+button:active{transform:translate(4px,5px);box-shadow:1px 1px 0 var(--ink)}
+button:focus-visible{outline:4px dashed var(--blue);outline-offset:4px}
+.num{font-size:68px;line-height:1;color:var(--blue)}
+#pz{position:absolute;right:10px;bottom:12px;font-size:20px;padding:4px 14px}
+</style>
+<div id="app"><canvas id="cv" aria-label="Dessine une boucle autour des monstres"></canvas><button id="pz" hidden>Pause</button><div id="ui"></div></div>
+<script>
+const $=s=>document.querySelector(s),cv=$('#cv'),g=cv.getContext('2d'),ui=$('#ui');
+const W=360;let H=640,sc=1;
+function size(){const r=cv.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);cv.width=r.width*d;cv.height=r.height*d;sc=cv.width/W;H=cv.height/sc}
+addEventListener('resize',size);
+let best=0;try{best=+localStorage.getItem('gribouille')||0}catch(e){}
+let ac;function beep(f,d=.12,type='triangle'){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume();const n=ac.currentTime,o=ac.createOscillator(),v=ac.createGain();o.type=type;o.frequency.value=f;v.gain.setValueAtTime(.12,n);v.gain.exponentialRampToValueAtTime(.001,n+d);o.connect(v).connect(ac.destination);o.start(n);o.stop(n+d)}catch(e){}}
+
+const MAXINK=850,COL={blob:'#ff8ac2',fast:'#7be0a5',boss:'#b99cff',bomb:'#333a52'};
+let state='menu',foes=[],line=[],pid=null,score=0,lives=3,wave=0,pops=[],loops=[],t=0,hurt=0,grace=0;
+const rnd=(a,b)=>a+Math.random()*(b-a);
+function foe(type){const sp={blob:45,fast:95,boss:40,bomb:30}[type]*(1+Math.min(wave,20)*.045),a=rnd(0,6.28);
+ return{type,r:{blob:17,fast:13,boss:38,bomb:16}[type],x:rnd(40,W-40),y:rnd(100,H*.6),vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,hp:type=='boss'?3:1,seed:rnd(0,9)}}
+function say(s,x,y,c='#2457ff',big=30){pops.push({s,x,y,c,big,a:1.3})}
+function next(){wave++;line=[];grace=1.2;foes=[];
+ const boss=wave%5==0;if(boss)foes.push(foe('boss'));
+ for(let i=0;i<(boss?3:Math.min(2+wave,11));i++)foes.push(foe(wave>2&&i%3==2?'fast':'blob'));
+ for(let i=0;i<Math.min(Math.floor(wave/2),5);i++)foes.push(foe('bomb'));
+ say(boss?'LE GROS ARRIVE !':`Page ${wave}`,180,H*.42,'#e8384f',44)}
+function damage(why){if(state!='play')return;lives--;hurt=.5;grace=1.2;line=[];pid=null;say(why,180,H*.35,'#e8384f',36);beep(120,.4,'sawtooth');if(navigator.vibrate)navigator.vibrate(150);if(lives<=0)over()}
+
+/* croisement de deux segments */
+function cross(a,b,c,d){const den=(b.x-a.x)*(d.y-c.y)-(b.y-a.y)*(d.x-c.x);if(!den)return null;const u=((c.x-a.x)*(d.y-c.y)-(c.y-a.y)*(d.x-c.x))/den,v=((c.x-a.x)*(b.y-a.y)-(c.y-a.y)*(b.x-a.x))/den;return u>=0&&u<=1&&v>=0&&v<=1?{x:a.x+u*(b.x-a.x),y:a.y+u*(b.y-a.y)}:null}
+function inside(p,poly){let r=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if((a.y>p.y)!=(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)r=!r}return r}
+function capture(poly){
+ loops.push({poly,a:1});const got=foes.filter(f=>inside(f,poly));
+ if(!got.length){beep(300,.08);return}
+ if(got.some(f=>f.type=='bomb')){foes=foes.filter(f=>!(f.type=='bomb'&&got.includes(f)));damage('BOUM ! Une bombe');}
+ else{let n=0;for(const f of got){f.hp--;n++;if(f.hp>0){say(`Encore ${f.hp} !`,f.x,f.y-45,'#7a3cff');f.vx*=1.3;f.vy*=1.3}else score+=f.type=='boss'?300:0}
+  foes=foes.filter(f=>f.hp>0);const pts=n*n*10;score+=pts;const c={x:got[0].x,y:got[0].y};
+  say(`+${pts}`,c.x,c.y);if(n>1)say(n>=5?`INCROYABLE ×${n}`:`COUP DE ${n} !`,180,H*.3,'#ff7a00',n>=5?48:38);
+  for(let k=0;k<n;k++)setTimeout(()=>beep(500+k*120,.15),k*70)}
+ if(state=='play'&&!foes.some(f=>f.type!='bomb')){if(wave%5==0&&lives<5){lives++;say('+1 cœur',180,H*.5,'#e8384f')}score+=wave*25;next()}}
+function extend(p){
+ const last=line[line.length-1];if(last&&Math.hypot(p.x-last.x,p.y-last.y)<5)return;
+ if(last)for(let i=0;i<line.length-3;i++){const x=cross(last,p,line[i],line[i+1]);if(x){const poly=[x,...line.slice(i+1)];line=[p];capture(poly);return}}
+ line.push(p);
+ let len=0;for(let i=line.length-1;i>0;i--){len+=Math.hypot(line[i].x-line[i-1].x,line[i].y-line[i-1].y);if(len>MAXINK){line=line.slice(i);break}}}
+function near(p,a,b){const dx=b.x-a.x,dy=b.y-a.y,u=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p.x-a.x-u*dx,p.y-a.y-u*dy)}
+
+function step(dt){
+ if(state!='play')return;grace-=dt;
+ for(const f of foes){f.x+=f.vx*dt;f.y+=f.vy*dt;if(f.x<f.r||f.x>W-f.r){f.vx*=-1;f.x=Math.max(f.r,Math.min(W-f.r,f.x))}if(f.y<70+f.r||f.y>H-55-f.r){f.vy*=-1;f.y=Math.max(70+f.r,Math.min(H-55-f.r,f.y))}
+  if(grace<=0&&f.type!='bomb')for(let i=1;i<line.length;i++)if(near(f,line[i-1],line[i])<f.r*.7){damage('Trait coupé !');return}}}
+
+function wob(x,y,r,fill,seed){g.beginPath();for(let i=0;i<=20;i++){const a=i/20*6.283,q=r+Math.sin(a*5+seed+t*8)*1.6;g[i?'lineTo':'moveTo'](x+Math.cos(a)*q,y+Math.sin(a)*q)}g.closePath();g.fillStyle=fill;g.fill();g.strokeStyle='#1d2b53';g.lineWidth=2.5;g.stroke()}
+function dot(x,y,r,c){g.fillStyle=c;g.beginPath();g.arc(x,y,r,0,7);g.fill()}
+function drawFoe(f){const{x,y,r}=f;wob(x,y,r,COL[f.type],f.seed);
+ if(f.type=='bomb'){g.strokeStyle='#1d2b53';g.lineWidth=3;g.beginPath();g.moveTo(x,y-r);g.quadraticCurveTo(x+4,y-r-12,x+13,y-r-9);g.stroke();dot(x+13,y-r-9,4+Math.sin(t*20)*2,'#ff9d00');g.strokeStyle='#fff';g.beginPath();g.moveTo(x-6,y-4);g.lineTo(x+6,y+8);g.moveTo(x+6,y-4);g.lineTo(x-6,y+8);g.stroke();return}
+ for(const s of[-1,1]){dot(x+s*r*.35,y-r*.15,r*.24,'#fff');dot(x+s*r*.35+f.vx*.02,y-r*.15+f.vy*.02,r*.12,'#1d2b53')}
+ g.strokeStyle='#1d2b53';g.lineWidth=2;g.beginPath();g.arc(x,y+r*.3,r*.28,f.type=='blob'?0:3.14,f.type=='blob'?3.14:6.28);g.stroke();
+ if(f.type=='boss'){text('♥'.repeat(f.hp),x,y-r-8,24,'#e8384f')}}
+function text(s,x,y,px,c){g.font=`${px}px "Gochi Hand","Comic Sans MS",cursive`;g.textAlign='center';g.lineJoin='round';g.lineWidth=5;g.strokeStyle='#fdfcf5';g.strokeText(s,x,y);g.fillStyle=c;g.fillText(s,x,y)}
+function path(p){g.beginPath();p.forEach((q,i)=>g[i?'lineTo':'moveTo'](q.x,q.y))}
+function draw(){
+ g.setTransform(sc,0,0,sc,0,0);g.fillStyle='#fdfcf5';g.fillRect(0,0,W,H);
+ g.strokeStyle='#bcd3f5';g.lineWidth=1;for(let y=70;y<H;y+=24){g.beginPath();g.moveTo(0,y);g.lineTo(W,y);g.stroke()}
+ g.strokeStyle='#f29aa6';g.beginPath();g.moveTo(34,0);g.lineTo(34,H);g.stroke();
+ g.lineCap='round';g.lineJoin='round';
+ loops.forEach(l=>{g.globalAlpha=l.a;path(l.poly);g.fillStyle='#ffe45c';g.fill();g.globalAlpha=1});
+ foes.forEach(drawFoe);
+ if(line.length){g.strokeStyle='#2457ff';g.lineWidth=5;path(line);g.stroke();const p=line[line.length-1];dot(p.x,p.y,7,'#2457ff')}
+ if(state!='menu'){text(score,180,40,40,'#1d2b53');text('♥'.repeat(Math.max(0,lives)),70,36,26,'#e8384f');text(`Page ${wave}`,310,36,26,'#1d2b53')}
+ pops.forEach(p=>{g.globalAlpha=Math.min(1,p.a);text(p.s,p.x,p.y,p.big,p.c)});g.globalAlpha=1;
+ if(hurt>0){g.fillStyle=`rgba(232,56,79,${hurt*.6})`;g.fillRect(0,0,W,H)}}
+let last=performance.now();
+function loop(now){const dt=Math.min(.04,(now-last)/1000);last=now;if(state!='pause'){t+=dt;hurt-=dt;step(dt);pops.forEach(p=>{p.y-=25*dt;p.a-=dt});pops=pops.filter(p=>p.a>0);loops.forEach(l=>l.a-=dt*2.5);loops=loops.filter(l=>l.a>0)}draw();requestAnimationFrame(loop)}
+
+function panel(h){ui.innerHTML=h?`<div class="box">${h}</div>`:'';$('#pz').hidden=state!='play';ui.style.pointerEvents='none';setTimeout(()=>ui.style.pointerEvents='',400)}
+function menu(){state='menu';wave=3;foes=[foe('blob'),foe('blob'),foe('fast'),foe('bomb')];line=[];pops=[];
+ panel(`<h1>Gribouille</h1><div class="card">Dessine une <b>boucle</b> autour des monstres pour les effacer.<br>N'entoure pas les bombes.<br>Ne les laisse pas toucher ton trait.</div><button id="go">Dessiner !</button><div class="card">Record : ${best}</div>`);
+ $('#go').onclick=start}
+function start(){score=0;lives=3;wave=0;pops=[];loops=[];pid=null;state='play';panel('');next()}
+function over(){state='over';const old=best;if(score>best){best=score;try{localStorage.setItem('gribouille',best)}catch(e){}}
+ panel(`<div class="card">Cahier fermé !<div class="num">${score}</div>Page ${wave}<br>${score>old?'Nouveau record !':`Il te manquait ${old-score+1} points`}</div><button id="go">Rejouer</button><button id="hm" style="--c:var(--paper)">Menu</button>`);
+ $('#go').onclick=start;$('#hm').onclick=menu}
+function pause(){if(state!='play')return;state='pause';line=[];pid=null;panel(`<div class="card">Pause</div><button id="go">Reprendre</button><button id="hm" style="--c:var(--paper)">Menu</button>`);$('#go').onclick=()=>{state='play';grace=1;panel('')};$('#hm').onclick=menu}
+$('#pz').onclick=pause;document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
+const pos=e=>{const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left)/r.width*W,y:(e.clientY-r.top)/r.height*H}};
+cv.addEventListener('pointerdown',e=>{e.preventDefault();if(state!='play'||pid!==null)return;pid=e.pointerId;cv.setPointerCapture(pid);line=[pos(e)]});
+cv.addEventListener('pointermove',e=>{if(state=='play'&&e.pointerId===pid)extend(pos(e))});
+const up=e=>{if(e.pointerId===pid){pid=null;line=[]}};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+size();menu();requestAnimationFrame(loop);
+</script>
+
+</body></html>
